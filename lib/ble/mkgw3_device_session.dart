@@ -164,11 +164,20 @@ class Mkgw3DeviceSession {
   Future<bool> setMqttCa(String ca) =>
       client.writeLongString(Mkgw3ParamsKey.mqttCa.code, ca);
 
+  Future<bool> setMqttCaBytes(List<int> data) =>
+      client.writeLongParam(Mkgw3ParamsKey.mqttCa.code, data);
+
   Future<bool> setMqttClientCert(String cert) =>
       client.writeLongString(Mkgw3ParamsKey.mqttClientCert.code, cert);
 
+  Future<bool> setMqttClientCertBytes(List<int> data) =>
+      client.writeLongParam(Mkgw3ParamsKey.mqttClientCert.code, data);
+
   Future<bool> setMqttClientKey(String key) =>
       client.writeLongString(Mkgw3ParamsKey.mqttClientKey.code, key);
+
+  Future<bool> setMqttClientKeyBytes(List<int> data) =>
+      client.writeLongParam(Mkgw3ParamsKey.mqttClientKey.code, data);
 
   // ---------------------------------------------------------------------------
   // Network / Wi-Fi
@@ -182,6 +191,30 @@ class Mkgw3DeviceSession {
 
   Future<bool> setWifiPassword(String password) =>
       client.writeStringParam(Mkgw3ParamsKey.wifiPassword.code, password);
+
+  Future<bool> setWifiEapType(int type) =>
+      client.writeU8(Mkgw3ParamsKey.wifiEapType.code, type);
+
+  Future<bool> setWifiEapUsername(String username) =>
+      client.writeStringParam(Mkgw3ParamsKey.wifiEapUsername.code, username);
+
+  Future<bool> setWifiEapPassword(String password) =>
+      client.writeStringParam(Mkgw3ParamsKey.wifiEapPassword.code, password);
+
+  Future<bool> setWifiEapDomainId(String domainId) =>
+      client.writeStringParam(Mkgw3ParamsKey.wifiEapDomainId.code, domainId);
+
+  Future<bool> setWifiEapVerifyService(int enable) =>
+      client.writeU8(Mkgw3ParamsKey.wifiEapVerifyService.code, enable);
+
+  Future<bool> setWifiCaBytes(List<int> data) =>
+      client.writeLongParam(Mkgw3ParamsKey.wifiCa.code, data);
+
+  Future<bool> setWifiClientCertBytes(List<int> data) =>
+      client.writeLongParam(Mkgw3ParamsKey.wifiClientCert.code, data);
+
+  Future<bool> setWifiClientKeyBytes(List<int> data) =>
+      client.writeLongParam(Mkgw3ParamsKey.wifiClientKey.code, data);
 
   Future<bool> setWifiDhcp(int enable) =>
       client.writeU8(Mkgw3ParamsKey.wifiDhcp.code, enable);

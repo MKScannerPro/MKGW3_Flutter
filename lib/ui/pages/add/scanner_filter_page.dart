@@ -17,7 +17,7 @@ class ScannerFilterPage extends StatefulWidget {
 
 class _ScannerFilterPageState extends State<ScannerFilterPage>
     with ProvisionDisconnectMixin<ScannerFilterPage> {
-  double _rssi = -127;
+  double _rssi = 0;
   int _relationship = 7;
   final _macCtrl = TextEditingController();
   final _nameCtrl = TextEditingController();
@@ -46,7 +46,7 @@ class _ScannerFilterPageState extends State<ScannerFilterPage>
   Future<void> _load() async {
     try {
       await runProvisionTask(context, () async {
-        final rssi = readU8(
+        final rssi = readS8(
           await readParam(widget.session, Mkgw3ParamsKey.filterRssi),
         );
         _rssi = (rssi + 127).toDouble().clamp(0, 127);

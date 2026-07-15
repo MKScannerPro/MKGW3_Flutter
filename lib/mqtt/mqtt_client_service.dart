@@ -84,6 +84,8 @@ class MqttClientService {
     client.logging(on: false);
     client.autoReconnect = false;
     client.keepAlivePeriod = config.keepAlive;
+    // Give iOS cellular/Wi-Fi enough time; default is too short for some carriers.
+    client.connectTimeoutPeriod = 15000;
     client.onConnected = _handleConnected;
     client.onDisconnected = _handleDisconnected;
     client.onAutoReconnect = () => _log('auto reconnect requested');

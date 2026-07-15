@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:mkgw3_flutter/ble/mkgw3_ble_client.dart';
 
 /// Global loading visibility controller.
@@ -17,18 +18,43 @@ final class BleLoadingController {
   bool get isVisible => depth.value > 0;
 
   void show() {
-    depth.value = depth.value + 1;
+    _mutateDepth(1);
   }
 
   void hide() {
-    if (depth.value <= 0) {
-      return;
-    }
-    depth.value = depth.value - 1;
+    _mutateDepth(-1);
   }
 
   void forceHide() {
-    depth.value = 0;
+    _setDepth(0);
+  }
+
+  void _mutateDepth(int delta) {
+    void apply() {
+      final next = depth.value + delta;
+      depth.value = next < 0 ? 0 : next;
+    }
+
+    // Calling show/hide from initState (or mid-build) would notify
+    // ValueListenableBuilder during build — defer until the frame ends.
+    final phase = SchedulerBinding.instance.schedulerPhase;
+    if (phase == SchedulerPhase.idle ||
+        phase == SchedulerPhase.postFrameCallbacks) {
+      apply();
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) => apply());
+    }
+  }
+
+  void _setDepth(int value) {
+    void apply() => depth.value = value;
+    final phase = SchedulerBinding.instance.schedulerPhase;
+    if (phase == SchedulerPhase.idle ||
+        phase == SchedulerPhase.postFrameCallbacks) {
+      apply();
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) => apply());
+    }
   }
 }
 

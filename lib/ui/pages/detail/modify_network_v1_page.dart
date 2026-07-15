@@ -4,6 +4,7 @@ import '../../../models/gateway_device.dart';
 import '../../../mqtt/mqtt_msg_id.dart';
 import '../../widgets/device_detail/bottom_picker_dialog.dart';
 import '../../widgets/device_detail/settings_widgets.dart';
+import '../add/cert_file_utils.dart';
 import '../add/provision_common.dart';
 import 'detail_mqtt_common.dart';
 
@@ -22,14 +23,24 @@ class _ModifyNetworkV1PageState extends State<ModifyNetworkV1Page>
   GatewayDevice get device => widget.device;
 
   static const _networkLabels = ['Ethernet', 'WiFi'];
+  static const _securityLabels = ['Personal', 'Enterprise'];
 
   int _networkType = 0;
+  int _securityType = 0;
+  int _eapType = 0;
+  bool _verifyServer = false;
   bool _wifiDhcp = true;
   bool _ethDhcp = true;
   bool _loading = true;
 
   final _ssidCtrl = TextEditingController();
   final _wifiPwdCtrl = TextEditingController();
+  final _eapUsernameCtrl = TextEditingController();
+  final _eapPwdCtrl = TextEditingController();
+  final _domainIdCtrl = TextEditingController();
+  final _caUrlCtrl = TextEditingController();
+  final _clientCertUrlCtrl = TextEditingController();
+  final _clientKeyUrlCtrl = TextEditingController();
   final _wifiIpCtrl = TextEditingController();
   final _wifiMaskCtrl = TextEditingController();
   final _wifiGwCtrl = TextEditingController();
@@ -38,6 +49,9 @@ class _ModifyNetworkV1PageState extends State<ModifyNetworkV1Page>
   final _ethMaskCtrl = TextEditingController();
   final _ethGwCtrl = TextEditingController();
   final _ethDnsCtrl = TextEditingController();
+
+  bool get _isEnterprise => _securityType != 0;
+  bool get _isTls => _eapType == 2;
 
   @override
   void initState() {
@@ -50,6 +64,12 @@ class _ModifyNetworkV1PageState extends State<ModifyNetworkV1Page>
     for (final c in [
       _ssidCtrl,
       _wifiPwdCtrl,
+      _eapUsernameCtrl,
+      _eapPwdCtrl,
+      _domainIdCtrl,
+      _caUrlCtrl,
+      _clientCertUrlCtrl,
+      _clientKeyUrlCtrl,
       _wifiIpCtrl,
       _wifiMaskCtrl,
       _wifiGwCtrl,
@@ -75,8 +95,14 @@ class _ModifyNetworkV1PageState extends State<ModifyNetworkV1Page>
       if (!mounted) return;
       setState(() {
         _networkType = readInt(netType?['net_interface']).clamp(0, 1);
+        _securityType = readInt(wifi?['security_type']);
+        _eapType = readInt(wifi?['eap_type']).clamp(0, eapTypeOptions.length - 1);
         _ssidCtrl.text = readString(wifi?['ssid']);
         _wifiPwdCtrl.text = readString(wifi?['passwd']);
+        _eapUsernameCtrl.text = readString(wifi?['eap_username']);
+        _eapPwdCtrl.text = readString(wifi?['eap_passwd']);
+        _domainIdCtrl.text = readString(wifi?['eap_id']);
+        _verifyServer = readInt(wifi?['eap_verify_server']) == 1;
         _wifiDhcp = readInt(wifiParams?['dhcp_en']) == 1;
         _wifiIpCtrl.text = readString(wifiParams?['ip']);
         _wifiMaskCtrl.text = readString(wifiParams?['netmask']);
@@ -92,6 +118,28 @@ class _ModifyNetworkV1PageState extends State<ModifyNetworkV1Page>
     }, onTimeout: () => setState(() => _loading = false));
   }
 
+  Map<String, dynamic> _buildWifiSettingsPayload() {
+    return {
+      'security_type': _securityType,
+      'ssid': _ssidCtrl.text.trim(),
+      'passwd': _securityType == 0 ? _wifiPwdCtrl.text : '',
+      'eap_type': _eapType,
+      'eap_id': _isTls ? _domainIdCtrl.text.trim() : '',
+      'eap_username': _isEnterprise ? _eapUsernameCtrl.text.trim() : '',
+      'eap_passwd': _isEnterprise ? _eapPwdCtrl.text : '',
+      'eap_verify_server': _verifyServer ? 1 : 0,
+    };
+  }
+
+  bool _shouldSendCert() {
+    if (!_isEnterprise) return false;
+    final caUrl = _caUrlCtrl.text.trim();
+    final certUrl = _clientCertUrlCtrl.text.trim();
+    final keyUrl = _clientKeyUrlCtrl.text.trim();
+    if (!_isTls) return caUrl.isNotEmpty;
+    return caUrl.isNotEmpty || certUrl.isNotEmpty || keyUrl.isNotEmpty;
+  }
+
   Future<void> _save() async {
     await saveWithFeedback(() async {
       final typeOk = await api.config(
@@ -102,23 +150,38 @@ class _ModifyNetworkV1PageState extends State<ModifyNetworkV1Page>
       if (!typeOk) return false;
 
       if (_networkType == 1) {
+        final paramsOk = await api.config(
+          device,
+          MqttMsgId.CONFIG_MSG_ID_WIFI_PARAMS,
+          {
+            'dhcp_en': _wifiDhcp ? 1 : 0,
+            'ip': _wifiIpCtrl.text.trim(),
+            'netmask': _wifiMaskCtrl.text.trim(),
+            'gw': _wifiGwCtrl.text.trim(),
+            'dns': _wifiDnsCtrl.text.trim(),
+          },
+        );
+        if (!paramsOk) return false;
+
         final wifiOk = await api.config(
           device,
           MqttMsgId.CONFIG_MSG_ID_WIFI_SETTINGS,
-          {
-            'ssid': _ssidCtrl.text.trim(),
-            'passwd': _wifiPwdCtrl.text,
-            'security_type': 0,
-          },
+          _buildWifiSettingsPayload(),
         );
         if (!wifiOk) return false;
-        return api.config(device, MqttMsgId.CONFIG_MSG_ID_WIFI_PARAMS, {
-          'dhcp_en': _wifiDhcp ? 1 : 0,
-          'ip': _wifiIpCtrl.text.trim(),
-          'netmask': _wifiMaskCtrl.text.trim(),
-          'gw': _wifiGwCtrl.text.trim(),
-          'dns': _wifiDnsCtrl.text.trim(),
-        });
+
+        if (_shouldSendCert()) {
+          return api.config(
+            device,
+            MqttMsgId.CONFIG_MSG_ID_WIFI_CERT_FILE,
+            {
+              'ca_url': _caUrlCtrl.text.trim(),
+              'client_cert_url': _clientCertUrlCtrl.text.trim(),
+              'client_key_url': _clientKeyUrlCtrl.text.trim(),
+            },
+          );
+        }
+        return true;
       }
 
       return api.config(device, MqttMsgId.CONFIG_MSG_ID_ETHERNET_PARAMS, {
@@ -138,6 +201,24 @@ class _ModifyNetworkV1PageState extends State<ModifyNetworkV1Page>
       selectedIndex: _networkType,
     );
     if (picked != null) setState(() => _networkType = picked);
+  }
+
+  Future<void> _pickSecurity() async {
+    final picked = await showBottomPicker(
+      context: context,
+      options: _securityLabels,
+      selectedIndex: _securityType,
+    );
+    if (picked != null) setState(() => _securityType = picked);
+  }
+
+  Future<void> _pickEapType() async {
+    final picked = await showBottomPicker(
+      context: context,
+      options: eapTypeOptions,
+      selectedIndex: _eapType,
+    );
+    if (picked != null) setState(() => _eapType = picked);
   }
 
   Widget _ipFields({
@@ -169,6 +250,86 @@ class _ModifyNetworkV1PageState extends State<ModifyNetworkV1Page>
     );
   }
 
+  Widget _wifiSettingsCard() {
+    return SettingsCard(
+      child: Column(
+        children: [
+          SettingsNavRow(
+            title: 'Security',
+            trailing: _securityLabels[_securityType],
+            onTap: _pickSecurity,
+          ),
+          const SettingsDivider(),
+          SettingsWideTextField(
+            controller: _ssidCtrl,
+            label: 'SSID',
+          ),
+          if (!_isEnterprise) ...[
+            const SettingsDivider(),
+            SettingsWideTextField(
+              controller: _wifiPwdCtrl,
+              label: 'Password',
+              obscureText: true,
+            ),
+          ],
+          if (_isEnterprise) ...[
+            const SettingsDivider(),
+            SettingsNavRow(
+              title: 'EAP Type',
+              trailing: eapTypeOptions[_eapType],
+              onTap: _pickEapType,
+            ),
+            if (!_isTls) ...[
+              const SettingsDivider(),
+              SettingsWideTextField(
+                controller: _eapUsernameCtrl,
+                label: 'EAP Username',
+              ),
+              const SettingsDivider(),
+              SettingsWideTextField(
+                controller: _eapPwdCtrl,
+                label: 'EAP Password',
+                obscureText: true,
+              ),
+              const SettingsDivider(),
+              SettingsSwitchRow(
+                label: 'Verify Server',
+                value: _verifyServer,
+                onChanged: (v) => setState(() => _verifyServer = v),
+              ),
+            ],
+            if (_isTls) ...[
+              const SettingsDivider(),
+              SettingsWideTextField(
+                controller: _domainIdCtrl,
+                label: 'Domain ID',
+              ),
+            ],
+            if (_isTls || _verifyServer) ...[
+              const SettingsDivider(),
+              SettingsWideTextField(
+                controller: _caUrlCtrl,
+                label: 'CA URL',
+              ),
+            ],
+            if (_isTls) ...[
+              const SettingsDivider(),
+              SettingsWideTextField(
+                controller: _clientCertUrlCtrl,
+                label: 'Client Cert URL',
+              ),
+              const SettingsDivider(),
+              SettingsWideTextField(
+                controller: _clientKeyUrlCtrl,
+                label: 'Client Key URL',
+              ),
+            ],
+          ],
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return DetailScaffold(
@@ -188,22 +349,7 @@ class _ModifyNetworkV1PageState extends State<ModifyNetworkV1Page>
                   ),
                 ),
                 if (_networkType == 1) ...[
-                  SettingsCard(
-                    child: Column(
-                      children: [
-                        SettingsWideTextField(
-                          controller: _ssidCtrl,
-                          label: 'SSID',
-                        ),
-                        const SettingsDivider(),
-                        SettingsWideTextField(
-                          controller: _wifiPwdCtrl,
-                          label: 'Password',
-                          obscureText: true,
-                        ),
-                      ],
-                    ),
-                  ),
+                  _wifiSettingsCard(),
                   SettingsCard(
                     child: _ipFields(
                       dhcp: _wifiDhcp,

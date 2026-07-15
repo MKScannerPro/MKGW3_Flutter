@@ -5,7 +5,8 @@ import '../../../mqtt/mqtt_device_api.dart';
 import '../../../services/app_controller.dart';
 import '../../widgets/ble_loading_overlay.dart';
 
-export '../../../mqtt/mqtt_device_api.dart' show readInt, readString, readStringList;
+export '../../../mqtt/mqtt_device_api.dart'
+    show readInt, readDouble, readString, readStringList;
 
 void showDetailSnack(BuildContext context, String message) {
   ScaffoldMessenger.of(context)
@@ -55,6 +56,14 @@ mixin MqttDetailPageMixin<T extends StatefulWidget> on State<T> {
       if (!mounted) return ok ?? false;
       showDetailSnack(context, (ok ?? false) ? successMessage : failureMessage);
       return ok ?? false;
+    } on StateError catch (error) {
+      if (!mounted) return false;
+      final detail = error.message.trim();
+      showDetailSnack(
+        context,
+        detail.isNotEmpty ? detail : failureMessage,
+      );
+      return false;
     } catch (_) {
       if (!mounted) return false;
       showDetailSnack(context, failureMessage);
@@ -88,11 +97,65 @@ const phyOptionsV2 = [
 ];
 
 const duplicateFilterOptions = [
-  'None',
+  'Disable',
   'MAC',
-  'MAC+Data type',
-  'MAC+Raw data',
+  'MAC+DATA TYPE',
+  'MAC+RAW DATA',
 ];
+
+const tlmVersionOptions = ['version 0', 'version 1', 'all'];
+
+const pirDelayResponseOptions = [
+  'low delay',
+  'medium delay',
+  'high delay',
+  'all',
+];
+
+const pirDoorStatusOptions = ['close', 'open', 'all'];
+
+const pirSensorSensitivityOptions = ['low', 'medium', 'high', 'all'];
+
+const pirDetectionStatusOptions = [
+  'no motion detected',
+  'motion detected',
+  'all',
+];
+
+const nanoTriggerTypeOptions = ['Normal type', 'Trigger type', 'All'];
+
+List<String> otherRelationOptions(int ruleCount) {
+  switch (ruleCount) {
+    case 1:
+      return const ['A'];
+    case 2:
+      return const ['A & B', 'A | B'];
+    case 3:
+      return const ['A & B & C', '(A & B) | C', 'A | B | C'];
+    default:
+      return const [];
+  }
+}
+
+int otherRelationFromIndex(int ruleCount, int selectedIndex) {
+  if (ruleCount <= 1) {
+    return 0;
+  }
+  if (ruleCount == 2) {
+    return selectedIndex + 1;
+  }
+  return selectedIndex + 3;
+}
+
+int otherRelationToIndex(int relation, int ruleCount) {
+  if (ruleCount <= 1) {
+    return 0;
+  }
+  if (ruleCount == 2) {
+    return (relation - 1).clamp(0, 1);
+  }
+  return (relation - 3).clamp(0, 2);
+}
 
 const scanModeOptions = ['Active scan', 'Passive scan'];
 

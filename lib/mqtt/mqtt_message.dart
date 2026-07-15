@@ -28,6 +28,7 @@ class MqttMessage {
   static const String defaultModel = 'MKGW3';
 
   /// Builds `{"msg_id":...,"device_info":{"mac":"..."},"data":{...}}`.
+  /// Gateway MAC in `device_info` must be lowercase (device rejects uppercase).
   static String buildEnvelope({
     required int msgId,
     required String mac,
@@ -35,20 +36,20 @@ class MqttMessage {
   }) {
     final envelope = <String, dynamic>{
       'msg_id': msgId,
-      'device_info': {'mac': mac},
+      'device_info': {'mac': mac.toLowerCase().replaceAll(':', '')},
       'data': data ?? <String, dynamic>{},
     };
     return jsonEncode(envelope);
   }
 
-  /// Default uplink topic the gateway publishes to (app subscribes).
+  /// Default device-subscribe / APP-publish topic: `/{model}/{mac}/receive`.
   static String defaultReceiveTopic(String mac, {String model = defaultModel}) {
-    return '/$model/${mac.toLowerCase()}/receive';
+    return '/$model/${mac.toLowerCase().replaceAll(':', '')}/receive';
   }
 
-  /// Default downlink topic the app publishes to (gateway subscribes).
+  /// Default device-publish / APP-subscribe topic: `/{model}/{mac}/send`.
   static String defaultSendTopic(String mac, {String model = defaultModel}) {
-    return '/$model/${mac.toLowerCase()}/send';
+    return '/$model/${mac.toLowerCase().replaceAll(':', '')}/send';
   }
 
   static MqttIncomingMessage? parse(String payload) {

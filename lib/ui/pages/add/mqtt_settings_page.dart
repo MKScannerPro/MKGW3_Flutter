@@ -7,6 +7,7 @@ import '../../../mqtt/mqtt_message.dart';
 import '../../widgets/device_detail/bottom_picker_dialog.dart';
 import '../../widgets/device_detail/settings_widgets.dart';
 import 'ble_param_utils.dart';
+import 'cert_file_utils.dart';
 import 'provision_common.dart';
 
 class MqttSettingsPage extends StatefulWidget {
@@ -43,8 +44,14 @@ class _MqttSettingsPageState extends State<MqttSettingsPage>
   int _lwtQos = 0;
   int _connectMode = 0;
   bool _loading = true;
+  String _staMac = '';
+  String _deviceName = '';
+  String _caPath = '';
+  String _clientCertPath = '';
+  String _clientKeyPath = '';
 
-  static const _connectModeLabels = ['TCP', 'TLS', 'Mutual TLS'];
+  List<String> get _connectModeLabels =>
+      mqttConnectModeOptions(bleProvision: true);
 
   @override
   Mkgw3DeviceSession get provisionSession => widget.session;
@@ -52,14 +59,17 @@ class _MqttSettingsPageState extends State<MqttSettingsPage>
   @override
   void initState() {
     super.initState();
-    _prefillTopics();
     WidgetsBinding.instance.addPostFrameCallback((_) => _load());
   }
 
-  void _prefillTopics() {
-    final mac = widget.deviceMac.toLowerCase();
-    _subTopicCtrl.text = MqttMessage.defaultSendTopic(mac);
-    _pubTopicCtrl.text = MqttMessage.defaultReceiveTopic(mac);
+  void _prefillTopicsIfNeeded() {
+    if (_staMac.isEmpty) return;
+    if (_subTopicCtrl.text.trim().isEmpty) {
+      _subTopicCtrl.text = MqttMessage.defaultReceiveTopic(_staMac);
+    }
+    if (_pubTopicCtrl.text.trim().isEmpty) {
+      _pubTopicCtrl.text = MqttMessage.defaultSendTopic(_staMac);
+    }
   }
 
   @override
@@ -128,6 +138,10 @@ class _MqttSettingsPageState extends State<MqttSettingsPage>
         final connectMode = readU8(
           await readParam(widget.session, Mkgw3ParamsKey.mqttConnectMode),
         );
+        final wifiMacResult = await widget.session.readWifiMac();
+        final deviceNameResult = await widget.session.readDeviceName();
+        final staMac = bytesToMacHex(wifiMacResult.data);
+        final deviceName = readString(deviceNameResult);
 
         if (!mounted) return;
         setState(() {
@@ -146,7 +160,28 @@ class _MqttSettingsPageState extends State<MqttSettingsPage>
           _lwtRetain = lwtRetain == 1;
           _lwtTopicCtrl.text = lwtTopic;
           _lwtPayloadCtrl.text = lwtPayload;
-          _connectMode = connectMode.clamp(0, 2);
+          _connectMode = connectMode.clamp(0, 3);
+          _staMac = staMac.isNotEmpty
+              ? staMac
+              : normalizeMacHex(widget.deviceMac);
+          _deviceName = deviceName.isNotEmpty
+              ? deviceName
+              : widget.session.deviceInfo.name;
+          final bleHex = normalizeMacHex(widget.deviceMac);
+          // Prefer WiFi MAC based defaults (matches Android / gateway publish topic).
+          if (_subTopicCtrl.text.isEmpty ||
+              (bleHex.isNotEmpty &&
+                  _subTopicCtrl.text.toLowerCase().contains(bleHex) &&
+                  !_subTopicCtrl.text.toLowerCase().contains(_staMac))) {
+            _subTopicCtrl.text = MqttMessage.defaultReceiveTopic(_staMac);
+          }
+          if (_pubTopicCtrl.text.isEmpty ||
+              (bleHex.isNotEmpty &&
+                  _pubTopicCtrl.text.toLowerCase().contains(bleHex) &&
+                  !_pubTopicCtrl.text.toLowerCase().contains(_staMac))) {
+            _pubTopicCtrl.text = MqttMessage.defaultSendTopic(_staMac);
+          }
+          _prefillTopicsIfNeeded();
           _loading = false;
         });
       });
@@ -155,11 +190,50 @@ class _MqttSettingsPageState extends State<MqttSettingsPage>
     }
   }
 
+  Future<void> _pickCaFile() async {
+    final path = await pickCertFile();
+    if (path != null && mounted) {
+      setState(() => _caPath = path);
+    }
+  }
+
+  Future<void> _pickClientCertFile() async {
+    final path = await pickCertFile();
+    if (path != null && mounted) {
+      setState(() => _clientCertPath = path);
+    }
+  }
+
+  Future<void> _pickClientKeyFile() async {
+    final path = await pickCertFile();
+    if (path != null && mounted) {
+      setState(() => _clientKeyPath = path);
+    }
+  }
+
   Future<void> _save() async {
     final host = _hostCtrl.text.trim();
     if (host.isEmpty) {
       showProvisionSnack(context, 'MQTT host is required');
       return;
+    }
+    if (_connectMode == 2 && _caPath.isEmpty) {
+      showProvisionSnack(context, 'CA certificate file is required');
+      return;
+    }
+    if (_connectMode == 3) {
+      if (_caPath.isEmpty) {
+        showProvisionSnack(context, 'CA certificate file is required');
+        return;
+      }
+      if (_clientCertPath.isEmpty) {
+        showProvisionSnack(context, 'Client certificate file is required');
+        return;
+      }
+      if (_clientKeyPath.isEmpty) {
+        showProvisionSnack(context, 'Client key file is required');
+        return;
+      }
     }
     final port = int.tryParse(_portCtrl.text.trim()) ?? 1883;
     final keepAlive = int.tryParse(_keepAliveCtrl.text.trim()) ?? 60;
@@ -184,6 +258,25 @@ class _MqttSettingsPageState extends State<MqttSettingsPage>
           widget.session.setMqttLwtPayload(_lwtPayloadCtrl.text.trim()),
           widget.session.setMqttConnectMode(_connectMode),
         ];
+        if (_connectMode == 2) {
+          final caBytes = await readCertFileBytes(_caPath);
+          if (caBytes == null) {
+            throw Mkgw3BleException('Failed to read CA certificate file');
+          }
+          checks.add(widget.session.setMqttCaBytes(caBytes));
+        } else if (_connectMode == 3) {
+          final caBytes = await readCertFileBytes(_caPath);
+          final clientCertBytes = await readCertFileBytes(_clientCertPath);
+          final clientKeyBytes = await readCertFileBytes(_clientKeyPath);
+          if (caBytes == null ||
+              clientCertBytes == null ||
+              clientKeyBytes == null) {
+            throw Mkgw3BleException('Failed to read certificate files');
+          }
+          checks.add(widget.session.setMqttCaBytes(caBytes));
+          checks.add(widget.session.setMqttClientCertBytes(clientCertBytes));
+          checks.add(widget.session.setMqttClientKeyBytes(clientKeyBytes));
+        }
         final results = await Future.wait(checks);
         if (results.any((ok) => !ok)) {
           throw Mkgw3BleException('MQTT setup failed');
@@ -206,8 +299,12 @@ class _MqttSettingsPageState extends State<MqttSettingsPage>
           lwtTopic: _lwtTopicCtrl.text.trim(),
           lwtPayload: _lwtPayloadCtrl.text.trim(),
           connectMode: _connectMode,
-          deviceName: widget.session.deviceInfo.name,
-          staMac: widget.deviceMac.toUpperCase(),
+          deviceName: _deviceName.isNotEmpty
+              ? _deviceName
+              : widget.session.deviceInfo.name,
+          staMac: _staMac.isNotEmpty
+              ? _staMac
+              : normalizeMacHex(widget.deviceMac),
         );
 
         if (!mounted) return;
@@ -299,18 +396,50 @@ class _MqttSettingsPageState extends State<MqttSettingsPage>
                       const SettingsDivider(),
                       SettingsNavRow(
                         title: 'Connect Mode',
-                        trailing: _connectModeLabels[_connectMode],
+                        trailing: _connectModeLabels[
+                            _connectMode.clamp(0, _connectModeLabels.length - 1)],
                         onTap: () async {
                           final picked = await showBottomPicker(
                             context: context,
                             options: _connectModeLabels,
-                            selectedIndex: _connectMode,
+                            selectedIndex: _connectMode.clamp(
+                              0,
+                              _connectModeLabels.length - 1,
+                            ),
                           );
                           if (picked != null) {
                             setState(() => _connectMode = picked);
                           }
                         },
                       ),
+                      if (_connectMode == 2) ...[
+                        const SettingsDivider(),
+                        CertFileSelectRow(
+                          label: 'CA Certificate',
+                          fileName: fileNameOf(_caPath),
+                          onSelect: _pickCaFile,
+                        ),
+                      ],
+                      if (_connectMode == 3) ...[
+                        const SettingsDivider(),
+                        CertFileSelectRow(
+                          label: 'CA Certificate',
+                          fileName: fileNameOf(_caPath),
+                          onSelect: _pickCaFile,
+                        ),
+                        const SettingsDivider(),
+                        CertFileSelectRow(
+                          label: 'Client Certificate',
+                          fileName: fileNameOf(_clientCertPath),
+                          onSelect: _pickClientCertFile,
+                        ),
+                        const SettingsDivider(),
+                        CertFileSelectRow(
+                          label: 'Client Key',
+                          fileName: fileNameOf(_clientKeyPath),
+                          onSelect: _pickClientKeyFile,
+                        ),
+                      ],
                     ],
                   ),
                 ),

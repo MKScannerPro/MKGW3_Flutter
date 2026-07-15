@@ -4,6 +4,7 @@ import '../../../models/gateway_device.dart';
 import '../../../mqtt/mqtt_msg_id.dart';
 import '../../widgets/device_detail/bottom_picker_dialog.dart';
 import '../../widgets/device_detail/settings_widgets.dart';
+import '../add/cert_file_utils.dart';
 import '../add/provision_common.dart';
 import 'detail_mqtt_common.dart';
 
@@ -31,6 +32,9 @@ class _ModifyMqttPageState extends State<ModifyMqttPage>
   final _lwtTopicCtrl = TextEditingController();
   final _lwtPayloadCtrl = TextEditingController();
   final _keepAliveCtrl = TextEditingController(text: '60');
+  final _caUrlCtrl = TextEditingController();
+  final _clientCertUrlCtrl = TextEditingController();
+  final _clientKeyUrlCtrl = TextEditingController();
 
   int _connectMode = 0;
   int _qos = 0;
@@ -40,12 +44,8 @@ class _ModifyMqttPageState extends State<ModifyMqttPage>
   bool _lwtRetain = false;
   bool _loading = true;
 
-  static const _connectModeLabels = [
-    'TCP',
-    'TLS (no verify)',
-    'TLS (CA)',
-    'Mutual TLS',
-  ];
+  List<String> get _connectModeLabels =>
+      mqttConnectModeOptions(bleProvision: false);
 
   @override
   void initState() {
@@ -66,6 +66,9 @@ class _ModifyMqttPageState extends State<ModifyMqttPage>
       _lwtTopicCtrl,
       _lwtPayloadCtrl,
       _keepAliveCtrl,
+      _caUrlCtrl,
+      _clientCertUrlCtrl,
+      _clientKeyUrlCtrl,
     ]) {
       ctrl.dispose();
     }
@@ -77,7 +80,7 @@ class _ModifyMqttPageState extends State<ModifyMqttPage>
       final data = await api.read(device, MqttMsgId.READ_MSG_ID_MQTT_SETTINGS);
       if (!mounted) return;
       setState(() {
-        _connectMode = readInt(data?['security_type']);
+        _connectMode = readInt(data?['security_type']).clamp(0, 3);
         _hostCtrl.text = readString(data?['host']);
         _portCtrl.text = readInt(data?['port']).toString();
         _clientIdCtrl.text = readString(data?['client_id']);
@@ -93,6 +96,9 @@ class _ModifyMqttPageState extends State<ModifyMqttPage>
         _lwtRetain = readInt(data?['lwt_retain']) == 1;
         _lwtTopicCtrl.text = readString(data?['lwt_topic']);
         _lwtPayloadCtrl.text = readString(data?['lwt_payload']);
+        _caUrlCtrl.text = readString(data?['ca_url']);
+        _clientCertUrlCtrl.text = readString(data?['client_cert_url']);
+        _clientKeyUrlCtrl.text = readString(data?['client_key_url']);
         _loading = false;
       });
     }, onTimeout: () => setState(() => _loading = false));
@@ -119,14 +125,58 @@ class _ModifyMqttPageState extends State<ModifyMqttPage>
     };
   }
 
+  Map<String, dynamic> _buildCertPayload() {
+    return {
+      'ca_url': _caUrlCtrl.text.trim(),
+      'client_cert_url': _clientCertUrlCtrl.text.trim(),
+      'client_key_url': _clientKeyUrlCtrl.text.trim(),
+    };
+  }
+
+  bool _validateCertUrls() {
+    if (_connectMode == 2 && _caUrlCtrl.text.trim().isEmpty) {
+      showDetailSnack(context, 'CA certificate URL is required');
+      return false;
+    }
+    if (_connectMode == 3) {
+      if (_caUrlCtrl.text.trim().isEmpty) {
+        showDetailSnack(context, 'CA certificate URL is required');
+        return false;
+      }
+      if (_clientCertUrlCtrl.text.trim().isEmpty) {
+        showDetailSnack(context, 'Client certificate URL is required');
+        return false;
+      }
+      if (_clientKeyUrlCtrl.text.trim().isEmpty) {
+        showDetailSnack(context, 'Client key URL is required');
+        return false;
+      }
+    }
+    return true;
+  }
+
   Future<void> _save() async {
-    await saveWithFeedback(
-      () => api.config(
+    if (!_validateCertUrls()) {
+      return;
+    }
+    await saveWithFeedback(() async {
+      final settingsOk = await api.config(
         device,
         MqttMsgId.CONFIG_MSG_ID_MQTT_SETTINGS,
         _buildPayload(),
-      ),
-    );
+      );
+      if (!settingsOk) {
+        return false;
+      }
+      if (_connectMode >= 2) {
+        return api.config(
+          device,
+          MqttMsgId.CONFIG_MSG_ID_MQTT_CERT_FILE,
+          _buildCertPayload(),
+        );
+      }
+      return true;
+    });
   }
 
   Future<void> _pickConnectMode() async {
@@ -150,11 +200,47 @@ class _ModifyMqttPageState extends State<ModifyMqttPage>
               padding: const EdgeInsets.all(10),
               children: [
                 SettingsCard(
-                  child: SettingsNavRow(
-                    title: 'Connect Mode',
-                    trailing: _connectModeLabels[
-                        _connectMode.clamp(0, _connectModeLabels.length - 1)],
-                    onTap: _pickConnectMode,
+                  child: Column(
+                    children: [
+                      SettingsNavRow(
+                        title: 'Connect Mode',
+                        trailing: _connectModeLabels[
+                            _connectMode.clamp(0, _connectModeLabels.length - 1)],
+                        onTap: _pickConnectMode,
+                      ),
+                      if (_connectMode == 2) ...[
+                        const SettingsDivider(),
+                        SettingsWideTextField(
+                          controller: _caUrlCtrl,
+                          label: 'CA Certificate URL',
+                          hint: '0-256 Characters',
+                          maxLength: 256,
+                        ),
+                      ],
+                      if (_connectMode == 3) ...[
+                        const SettingsDivider(),
+                        SettingsWideTextField(
+                          controller: _caUrlCtrl,
+                          label: 'CA Certificate URL',
+                          hint: '0-256 Characters',
+                          maxLength: 256,
+                        ),
+                        const SettingsDivider(),
+                        SettingsWideTextField(
+                          controller: _clientCertUrlCtrl,
+                          label: 'Client Certificate URL',
+                          hint: '0-256 Characters',
+                          maxLength: 256,
+                        ),
+                        const SettingsDivider(),
+                        SettingsWideTextField(
+                          controller: _clientKeyUrlCtrl,
+                          label: 'Client Key URL',
+                          hint: '0-256 Characters',
+                          maxLength: 256,
+                        ),
+                      ],
+                    ],
                   ),
                 ),
                 SettingsCard(

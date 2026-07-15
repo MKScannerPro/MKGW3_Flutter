@@ -11,6 +11,7 @@ class DetailScaffold extends StatelessWidget {
     this.onBack,
     this.onSave,
     this.showSave = false,
+    this.actions,
   });
 
   final String title;
@@ -18,6 +19,7 @@ class DetailScaffold extends StatelessWidget {
   final VoidCallback? onBack;
   final VoidCallback? onSave;
   final bool showSave;
+  final List<Widget>? actions;
 
   @override
   Widget build(BuildContext context) {
@@ -45,6 +47,7 @@ class DetailScaffold extends StatelessWidget {
           ),
         ),
         actions: [
+          ...?actions,
           if (showSave)
             IconButton(
               icon: const Icon(Icons.save, color: Colors.white),

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:mkgw3_flutter/ble/mkgw3.dart';
 
 import '../../theme/device_detail_theme.dart';
@@ -11,8 +12,12 @@ mixin ProvisionDisconnectMixin<T extends StatefulWidget> on State<T> {
 
   Mkgw3DeviceSession get provisionSession;
 
+  /// Return true to suppress the default "pop to first + snackbar" behavior.
+  /// Used while intentionally exiting config mode (gateway will disconnect BLE).
+  bool get ignoreProvisionDisconnect => false;
+
   void onProvisionDisconnected() {
-    if (!mounted) return;
+    if (!mounted || ignoreProvisionDisconnect) return;
     Navigator.of(context).popUntil((route) => route.isFirst);
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('BLE disconnected')),
@@ -61,6 +66,7 @@ class SettingsWideTextField extends StatelessWidget {
     this.obscureText = false,
     this.keyboardType,
     this.maxLength,
+    this.inputFormatters,
   });
 
   final TextEditingController controller;
@@ -69,6 +75,7 @@ class SettingsWideTextField extends StatelessWidget {
   final bool obscureText;
   final TextInputType? keyboardType;
   final int? maxLength;
+  final List<TextInputFormatter>? inputFormatters;
 
   @override
   Widget build(BuildContext context) {
@@ -90,6 +97,7 @@ class SettingsWideTextField extends StatelessWidget {
           obscureText: obscureText,
           keyboardType: keyboardType,
           maxLength: maxLength,
+          inputFormatters: inputFormatters,
           decoration: InputDecoration(
             hintText: hint,
             counterText: '',

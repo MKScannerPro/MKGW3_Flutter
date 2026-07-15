@@ -1,1 +1,1 @@
-export 'bxp_bd_page.dart' show BeaconPlaceholderPage;
+export 'beacon_hub_page.dart' show BeaconProductPage;

@@ -8,6 +8,7 @@ import '../../services/app_controller.dart';
 import '../theme/device_detail_theme.dart';
 import '../widgets/device_detail/bottom_picker_dialog.dart';
 import '../widgets/device_detail/settings_widgets.dart';
+import 'add/cert_file_utils.dart';
 
 const _connectModeLabels = <String>[
   'TCP',
@@ -34,17 +35,13 @@ class _AppMqttSettingsPageState extends State<AppMqttSettingsPage> {
   late final TextEditingController _keepAliveController;
   late final TextEditingController _subscribeTopicController;
   late final TextEditingController _publishTopicController;
-  late final TextEditingController _lwtTopicController;
-  late final TextEditingController _lwtPayloadController;
-  late final TextEditingController _caPathController;
-  late final TextEditingController _clientKeyPathController;
-  late final TextEditingController _clientCertPathController;
+
+  String _caPath = '';
+  String _clientKeyPath = '';
+  String _clientCertPath = '';
 
   bool _cleanSession = true;
   int _qos = 0;
-  bool _lwtEnable = true;
-  bool _lwtRetain = false;
-  int _lwtQos = 1;
   int _connectMode = 0;
   bool _saving = false;
 
@@ -59,23 +56,24 @@ class _AppMqttSettingsPageState extends State<AppMqttSettingsPage> {
     _usernameController = TextEditingController(text: config.username);
     _passwordController = TextEditingController(text: config.password);
     _keepAliveController = TextEditingController(text: '${config.keepAlive}');
-    _subscribeTopicController = TextEditingController(text: config.topicSubscribe);
-    _publishTopicController = TextEditingController(text: config.topicPublish);
-    _lwtTopicController = TextEditingController(text: config.lwtTopic);
-    _lwtPayloadController = TextEditingController(text: config.lwtPayload);
-    _caPathController = TextEditingController(text: config.caPath);
-    _clientKeyPathController = TextEditingController(text: config.clientKeyPath);
-    _clientCertPathController = TextEditingController(text: config.clientCertPath);
+    _subscribeTopicController =
+        TextEditingController(text: config.topicSubscribe);
+    _publishTopicController =
+        TextEditingController(text: config.topicPublish);
+    _caPath = config.caPath;
+    _clientKeyPath = config.clientKeyPath;
+    _clientCertPath = config.clientCertPath;
     _cleanSession = config.cleanSession;
     _qos = config.qos;
-    _lwtEnable = config.lwtEnable;
-    _lwtRetain = config.lwtRetain;
-    _lwtQos = config.lwtQos;
     _connectMode = config.connectMode.clamp(0, 3);
   }
 
   MqttConfig _defaultConfig() {
-    final suffix = Random().nextInt(0xFFFFFFFF).toRadixString(16).padLeft(8, '0').toUpperCase();
+    final suffix = Random()
+        .nextInt(0xFFFFFFFF)
+        .toRadixString(16)
+        .padLeft(8, '0')
+        .toUpperCase();
     return MqttConfig(
       host: '47.104.81.55',
       port: '1883',
@@ -93,28 +91,17 @@ class _AppMqttSettingsPageState extends State<AppMqttSettingsPage> {
     _keepAliveController.dispose();
     _subscribeTopicController.dispose();
     _publishTopicController.dispose();
-    _lwtTopicController.dispose();
-    _lwtPayloadController.dispose();
-    _caPathController.dispose();
-    _clientKeyPathController.dispose();
-    _clientCertPathController.dispose();
     super.dispose();
   }
 
-  Future<void> _pickQos({required bool lwt}) async {
+  Future<void> _pickQos() async {
     final selected = await showBottomPicker(
       context: context,
       options: const ['0', '1', '2'],
-      selectedIndex: lwt ? _lwtQos : _qos,
+      selectedIndex: _qos,
     );
     if (selected == null) return;
-    setState(() {
-      if (lwt) {
-        _lwtQos = selected;
-      } else {
-        _qos = selected;
-      }
-    });
+    setState(() => _qos = selected);
   }
 
   Future<void> _pickConnectMode() async {
@@ -125,6 +112,24 @@ class _AppMqttSettingsPageState extends State<AppMqttSettingsPage> {
     );
     if (selected == null) return;
     setState(() => _connectMode = selected);
+  }
+
+  Future<void> _pickCaFile() async {
+    final path = await pickCertFile();
+    if (path == null) return;
+    setState(() => _caPath = path);
+  }
+
+  Future<void> _pickClientCertFile() async {
+    final path = await pickCertFile();
+    if (path == null) return;
+    setState(() => _clientCertPath = path);
+  }
+
+  Future<void> _pickClientKeyFile() async {
+    final path = await pickCertFile();
+    if (path == null) return;
+    setState(() => _clientKeyPath = path);
   }
 
   bool _validate() {
@@ -160,10 +165,29 @@ class _AppMqttSettingsPageState extends State<AppMqttSettingsPage> {
       _showMessage("Subscribed and published topic can't be same !");
       return false;
     }
+    if (_connectMode == 2 && _caPath.isEmpty) {
+      _showMessage('CA certificate file is required');
+      return false;
+    }
+    if (_connectMode == 3) {
+      if (_caPath.isEmpty) {
+        _showMessage('CA certificate file is required');
+        return false;
+      }
+      if (_clientCertPath.isEmpty) {
+        _showMessage('Client certificate file is required');
+        return false;
+      }
+      if (_clientKeyPath.isEmpty) {
+        _showMessage('Client key file is required');
+        return false;
+      }
+    }
     return true;
   }
 
   MqttConfig _buildConfig() {
+    // APP MQTT settings do not expose LWT (aligned with Android SetAppMQTT).
     return MqttConfig(
       host: _hostController.text.replaceAll(' ', ''),
       port: _portController.text.trim(),
@@ -175,15 +199,15 @@ class _AppMqttSettingsPageState extends State<AppMqttSettingsPage> {
       keepAlive: int.tryParse(_keepAliveController.text.trim()) ?? 60,
       topicSubscribe: _subscribeTopicController.text.replaceAll(' ', ''),
       topicPublish: _publishTopicController.text.replaceAll(' ', ''),
-      lwtEnable: _lwtEnable,
-      lwtRetain: _lwtRetain,
-      lwtQos: _lwtQos,
-      lwtTopic: _lwtTopicController.text.replaceAll(' ', ''),
-      lwtPayload: _lwtPayloadController.text,
+      lwtEnable: false,
+      lwtRetain: false,
+      lwtQos: 1,
+      lwtTopic: '',
+      lwtPayload: '',
       connectMode: _connectMode,
-      caPath: _caPathController.text.trim(),
-      clientKeyPath: _clientKeyPathController.text.trim(),
-      clientCertPath: _clientCertPathController.text.trim(),
+      caPath: _connectMode >= 2 ? _caPath : '',
+      clientKeyPath: _connectMode >= 3 ? _clientKeyPath : '',
+      clientCertPath: _connectMode >= 3 ? _clientCertPath : '',
     );
   }
 
@@ -234,17 +258,27 @@ class _AppMqttSettingsPageState extends State<AppMqttSettingsPage> {
                   SettingsCard(
                     child: Column(
                       children: [
-                        _MqttStringField(label: 'Host', controller: _hostController, hint: '1-64 Characters'),
+                        _MqttStringField(
+                          label: 'Host',
+                          controller: _hostController,
+                          hint: '1-64 Characters',
+                        ),
                         const SettingsDivider(),
                         _MqttStringField(
                           label: 'Port',
                           controller: _portController,
                           hint: '1-65535',
                           keyboardType: TextInputType.number,
-                          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                          inputFormatters: [
+                            FilteringTextInputFormatter.digitsOnly,
+                          ],
                         ),
                         const SettingsDivider(),
-                        _MqttStringField(label: 'Client Id', controller: _clientIdController, hint: '1-64 Characters'),
+                        _MqttStringField(
+                          label: 'Client Id',
+                          controller: _clientIdController,
+                          hint: '1-64 Characters',
+                        ),
                       ],
                     ),
                   ),
@@ -255,13 +289,14 @@ class _AppMqttSettingsPageState extends State<AppMqttSettingsPage> {
                         SettingsSwitchRow(
                           label: 'Clean Session',
                           value: _cleanSession,
-                          onChanged: (value) => setState(() => _cleanSession = value),
+                          onChanged: (value) =>
+                              setState(() => _cleanSession = value),
                         ),
                         const SettingsDivider(),
                         SettingsNavRow(
                           title: 'QoS',
                           trailing: '$_qos',
-                          onTap: () => _pickQos(lwt: false),
+                          onTap: _pickQos,
                         ),
                         const SettingsDivider(),
                         SettingsLabelRow(
@@ -281,7 +316,10 @@ class _AppMqttSettingsPageState extends State<AppMqttSettingsPage> {
                   SettingsCard(
                     child: Column(
                       children: [
-                        _MqttStringField(label: 'Username', controller: _usernameController),
+                        _MqttStringField(
+                          label: 'Username',
+                          controller: _usernameController,
+                        ),
                         const SettingsDivider(),
                         _MqttStringField(
                           label: 'Password',
@@ -295,39 +333,15 @@ class _AppMqttSettingsPageState extends State<AppMqttSettingsPage> {
                   SettingsCard(
                     child: Column(
                       children: [
-                        _MqttStringField(label: 'Subscribe topic', controller: _subscribeTopicController),
-                        const SettingsDivider(),
-                        _MqttStringField(label: 'Publish topic', controller: _publishTopicController),
-                      ],
-                    ),
-                  ),
-                  const _SectionTitle('LWT'),
-                  SettingsCard(
-                    child: Column(
-                      children: [
-                        SettingsSwitchRow(
-                          label: 'LWT enable',
-                          value: _lwtEnable,
-                          onChanged: (value) => setState(() => _lwtEnable = value),
+                        _MqttStringField(
+                          label: 'Subscribe topic',
+                          controller: _subscribeTopicController,
                         ),
-                        if (_lwtEnable) ...[
-                          const SettingsDivider(),
-                          SettingsNavRow(
-                            title: 'LWT QoS',
-                            trailing: '$_lwtQos',
-                            onTap: () => _pickQos(lwt: true),
-                          ),
-                          const SettingsDivider(),
-                          SettingsSwitchRow(
-                            label: 'LWT retain',
-                            value: _lwtRetain,
-                            onChanged: (value) => setState(() => _lwtRetain = value),
-                          ),
-                          const SettingsDivider(),
-                          _MqttStringField(label: 'LWT topic', controller: _lwtTopicController),
-                          const SettingsDivider(),
-                          _MqttStringField(label: 'LWT payload', controller: _lwtPayloadController),
-                        ],
+                        const SettingsDivider(),
+                        _MqttStringField(
+                          label: 'Publish topic',
+                          controller: _publishTopicController,
+                        ),
                       ],
                     ),
                   ),
@@ -340,15 +354,33 @@ class _AppMqttSettingsPageState extends State<AppMqttSettingsPage> {
                           trailing: _connectModeLabels[_connectMode],
                           onTap: _pickConnectMode,
                         ),
-                        if (_connectMode > 0) ...[
+                        if (_connectMode == 2) ...[
                           const SettingsDivider(),
-                          _MqttStringField(label: 'CA path', controller: _caPathController),
-                          if (_connectMode >= 3) ...[
-                            const SettingsDivider(),
-                            _MqttStringField(label: 'Client key path', controller: _clientKeyPathController),
-                            const SettingsDivider(),
-                            _MqttStringField(label: 'Client cert path', controller: _clientCertPathController),
-                          ],
+                          CertFileSelectRow(
+                            label: 'CA Certificate',
+                            fileName: fileNameOf(_caPath),
+                            onSelect: _pickCaFile,
+                          ),
+                        ],
+                        if (_connectMode == 3) ...[
+                          const SettingsDivider(),
+                          CertFileSelectRow(
+                            label: 'CA Certificate',
+                            fileName: fileNameOf(_caPath),
+                            onSelect: _pickCaFile,
+                          ),
+                          const SettingsDivider(),
+                          CertFileSelectRow(
+                            label: 'Client Certificate',
+                            fileName: fileNameOf(_clientCertPath),
+                            onSelect: _pickClientCertFile,
+                          ),
+                          const SettingsDivider(),
+                          CertFileSelectRow(
+                            label: 'Client Key',
+                            fileName: fileNameOf(_clientKeyPath),
+                            onSelect: _pickClientKeyFile,
+                          ),
                         ],
                       ],
                     ),
@@ -368,18 +400,26 @@ class _AppMqttSettingsPageState extends State<AppMqttSettingsPage> {
                   style: ElevatedButton.styleFrom(
                     backgroundColor: DeviceDetailTheme.primary,
                     foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(6),
+                    ),
                   ),
                   onPressed: _saving ? null : _saveAndConnect,
                   child: _saving
                       ? const SizedBox(
                           width: 22,
                           height: 22,
-                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
                         )
                       : const Text(
                           'Save & Connect',
-                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                 ),
               ),

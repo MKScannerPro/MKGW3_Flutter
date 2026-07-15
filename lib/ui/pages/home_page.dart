@@ -100,7 +100,7 @@ class _HomePageState extends State<HomePage> {
           statusBarBrightness: Brightness.dark,
         ),
         title: const Text(
-          'MKGW3',
+          'MKGW3Flutter',
           style: TextStyle(
             color: Colors.white,
             fontSize: 17,

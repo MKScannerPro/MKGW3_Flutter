@@ -43,7 +43,16 @@ class MqttDeviceApi {
       timeout: timeout,
       publish: () => _controller.publishToDevice(device, configMsgId, data),
     );
-    return response?.isSuccess ?? false;
+    if (response == null) {
+      throw StateError('Set up failed');
+    }
+    if (!response.isSuccess) {
+      final msg = response.resultMsg?.trim();
+      throw StateError(
+        (msg != null && msg.isNotEmpty) ? msg : 'Set up failed',
+      );
+    }
+    return true;
   }
 
   Future<MqttIncomingMessage?> waitFor(
@@ -138,7 +147,25 @@ int readInt(Object? value, {int defaultValue = 0}) {
   if (value is int) {
     return value;
   }
-  return int.tryParse(value.toString()) ?? defaultValue;
+  if (value is num) {
+    return value.toInt();
+  }
+  return int.tryParse(value.toString()) ??
+      double.tryParse(value.toString())?.toInt() ??
+      defaultValue;
+}
+
+double readDouble(Object? value, {double defaultValue = 0}) {
+  if (value == null) {
+    return defaultValue;
+  }
+  if (value is double) {
+    return value;
+  }
+  if (value is num) {
+    return value.toDouble();
+  }
+  return double.tryParse(value.toString()) ?? defaultValue;
 }
 
 String readString(Object? value, {String defaultValue = ''}) {

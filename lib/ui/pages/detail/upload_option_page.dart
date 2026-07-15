@@ -305,9 +305,14 @@ class _DataReportTimeoutPageState extends State<DataReportTimeoutPage>
   }
 
   Future<void> _save() async {
+    final timeout = int.tryParse(_timeoutCtrl.text.trim());
+    if (timeout == null || timeout < 100 || timeout > 3000) {
+      showDetailSnack(context, 'Para Error');
+      return;
+    }
     await saveWithFeedback(
       () => api.config(device, MqttMsgId.CONFIG_MSG_ID_DATA_REPORT_TIMEOUT, {
-        'timeout': int.tryParse(_timeoutCtrl.text.trim()) ?? 0,
+        'timeout': timeout,
       }),
     );
   }
@@ -326,7 +331,8 @@ class _DataReportTimeoutPageState extends State<DataReportTimeoutPage>
                 SettingsCard(
                   child: SettingsWideTextField(
                     controller: _timeoutCtrl,
-                    label: 'Timeout (s)',
+                    label: 'Timeout',
+                    hint: '100-3000，unit: ms',
                     keyboardType: TextInputType.number,
                   ),
                 ),

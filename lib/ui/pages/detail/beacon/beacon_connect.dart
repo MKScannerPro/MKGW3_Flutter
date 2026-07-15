@@ -7,9 +7,9 @@ import '../../../../mqtt/mqtt_device_api.dart';
 import '../../../../mqtt/mqtt_message.dart';
 import '../../../../mqtt/mqtt_msg_id.dart';
 import '../../../../services/app_controller.dart';
-import 'beacon_placeholder_page.dart';
+import 'beacon_hub_page.dart';
+import 'beacon_navigation.dart';
 import 'beacon_types.dart';
-import 'bxp_bd_page.dart';
 import 'other_info_page.dart';
 
 Future<void> connectBeacon({
@@ -19,10 +19,12 @@ Future<void> connectBeacon({
   required BeaconProductType type,
   required String beaconMac,
   String? password,
+  bool replaceCurrentRoute = false,
 }) async {
+  // Android always sends mac; non-Other types also send passwd.
   final data = <String, dynamic>{'mac': beaconMac};
-  if (password != null && password.isNotEmpty) {
-    data['passwd'] = password;
+  if (type != BeaconProductType.other) {
+    data['passwd'] = password ?? '';
   }
 
   final waitFuture = api.waitFor(
@@ -45,35 +47,28 @@ Future<void> connectBeacon({
 
   if (!context.mounted) return;
 
-  if (type == BeaconProductType.other) {
-    final info = OtherDeviceInfo.fromData(result);
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => OtherInfoPage(device: device, otherInfo: info),
-      ),
-    );
-    return;
-  }
-
   final beaconInfo = BeaconInfo.fromData(result);
 
-  if (type == BeaconProductType.bxpBD) {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => BxpBdPage(device: device, beaconInfo: beaconInfo),
-      ),
+  if (type == BeaconProductType.other) {
+    final info = OtherDeviceInfo.fromData(result);
+    pushGatewayBeaconPage(
+      context,
+      device,
+      OtherInfoPage(device: device, otherInfo: info),
+      replaceCurrentRoute: replaceCurrentRoute,
     );
     return;
   }
 
-  Navigator.of(context).push(
-    MaterialPageRoute<void>(
-      builder: (_) => BeaconPlaceholderPage(
-        device: device,
-        beaconInfo: beaconInfo,
-        productType: type,
-      ),
+  pushGatewayBeaconPage(
+    context,
+    device,
+    BeaconProductPage(
+      device: device,
+      beaconInfo: beaconInfo,
+      productType: type,
     ),
+    replaceCurrentRoute: replaceCurrentRoute,
   );
 }
 
@@ -81,12 +76,19 @@ Future<bool> disconnectBeacon({
   required GatewayDevice device,
   required MqttDeviceApi api,
   required String beaconMac,
-}) {
-  return api.config(
+}) async {
+  // Android accepts CONFIG 1200 echo or NOTIFY 3210 as disconnect result.
+  final wait = api.waitForAny(device, {
+    MqttMsgId.CONFIG_MSG_ID_BLE_DISCONNECT,
+    MqttMsgId.NOTIFY_MSG_ID_BLE_DISCONNECT,
+  });
+  await AppController.instance.publishToDevice(
     device,
     MqttMsgId.CONFIG_MSG_ID_BLE_DISCONNECT,
     {'mac': beaconMac},
   );
+  final response = await wait;
+  return response?.isSuccess ?? false;
 }
 
 Future<MqttIncomingMessage?> requestOtherInfo({

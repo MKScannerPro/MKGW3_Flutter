@@ -133,7 +133,7 @@ class AppController extends ChangeNotifier {
     if (device.topicSubscribe.trim().isNotEmpty) {
       return device.topicSubscribe;
     }
-    return MqttMessage.defaultSendTopic(device.mac);
+    return MqttMessage.defaultReceiveTopic(device.mac);
   }
 
   Future<void> publishToDevice(
@@ -152,12 +152,37 @@ class AppController extends ChangeNotifier {
     );
   }
 
+  /// Subscribe device uplink topics before exit-config wait (Android subscribeTopic).
+  Future<void> subscribeProvisionTopics({
+    required String topicPublish,
+    required String lwtTopic,
+    required bool lwtEnable,
+  }) async {
+    final config = appMqttConfig;
+    if (config == null || !_mqttService.isConnected) {
+      return;
+    }
+    // If APP has a global subscribe topic, device publish is already covered.
+    if (config.topicSubscribe.trim().isNotEmpty) {
+      return;
+    }
+    final qos = config.qos;
+    final pub = topicPublish.trim();
+    if (pub.isNotEmpty) {
+      await _mqttService.subscribe(pub, qos);
+    }
+    final lwt = lwtTopic.trim();
+    if (lwtEnable && lwt.isNotEmpty && lwt != pub) {
+      await _mqttService.subscribe(lwt, qos);
+    }
+  }
+
   Future<GatewayDevice> addDevice(GatewayDevice device) async {
     if (device.topicPublish.trim().isEmpty) {
-      device.topicPublish = MqttMessage.defaultReceiveTopic(device.mac);
+      device.topicPublish = MqttMessage.defaultSendTopic(device.mac);
     }
     if (device.topicSubscribe.trim().isEmpty) {
-      device.topicSubscribe = MqttMessage.defaultSendTopic(device.mac);
+      device.topicSubscribe = MqttMessage.defaultReceiveTopic(device.mac);
     }
     final saved = await _deviceStore.addDevice(device);
     devices = _deviceStore.loadDevices();
@@ -224,7 +249,7 @@ class AppController extends ChangeNotifier {
 
     final publishTopic = device.topicPublish.trim().isNotEmpty
         ? device.topicPublish
-        : MqttMessage.defaultReceiveTopic(device.mac);
+        : MqttMessage.defaultSendTopic(device.mac);
     await _mqttService.subscribe(publishTopic, config.qos);
 
     if (device.lwtEnable == 1) {

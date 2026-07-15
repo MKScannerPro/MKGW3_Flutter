@@ -44,6 +44,31 @@ enum BeaconProductType {
     }
   }
 
+  /// Beacon type for DFU batch (1205), aligned with Android BeaconTypeDialog /
+  /// BeaconDFUKgw3v2Activity (BXP-S = 6, etc.).
+  int get dfuBeaconType {
+    switch (this) {
+      case BeaconProductType.other:
+        return 0;
+      case BeaconProductType.bxpBD:
+        return 1;
+      case BeaconProductType.bxpBCR:
+        return 2;
+      case BeaconProductType.bxpC:
+        return 3;
+      case BeaconProductType.bxpD:
+        return 4;
+      case BeaconProductType.bxpT:
+        return 5;
+      case BeaconProductType.bxpS:
+        return 6;
+      case BeaconProductType.pir:
+        return 7;
+      case BeaconProductType.tof:
+        return 8;
+    }
+  }
+
   int? get infoNotifyMsgId {
     switch (this) {
       case BeaconProductType.other:
@@ -103,14 +128,84 @@ class BeaconInfo {
     return BeaconInfo(mac: mac, fields: Map<String, dynamic>.from(data));
   }
 
+  /// Merge status read fields into existing connect/info fields.
+  /// Keeps product/firmware/hw/sw etc. that status payload does not carry.
+  BeaconInfo mergeStatus(Map<String, dynamic> status) {
+    final merged = Map<String, dynamic>.from(fields);
+    const statusKeys = <String>{
+      'battery_v',
+      'battery_level',
+      'single_alarm_num',
+      'double_alarm_num',
+      'long_alarm_num',
+      'alarm_status',
+      'sensor_status',
+      'run_time',
+      'result_code',
+      'result_msg',
+    };
+    for (final key in statusKeys) {
+      if (status.containsKey(key)) {
+        merged[key] = status[key];
+      }
+    }
+    final statusMac = (status['mac'] as String? ?? '').toLowerCase();
+    return BeaconInfo(
+      mac: statusMac.isNotEmpty ? statusMac : mac,
+      fields: merged,
+    );
+  }
+
+  /// Firmware major after leading "V", e.g. V2.x → 2. Matches Android substring(1, 2).
+  int get firmwareMajorDigit {
+    if (firmwareVersion.length < 2) return 0;
+    return int.tryParse(firmwareVersion.substring(1, 2)) ?? 0;
+  }
+
+  /// Android BXP-B-D / B-CR: firmware > V1 shows voltage/level + battery adv mode.
+  bool get supportsBatteryAdvMode => firmwareMajorDigit > 1;
+
   String get productModel => fields['product_model']?.toString() ?? '';
   String get companyName => fields['company_name']?.toString() ?? '';
   String get firmwareVersion => fields['firmware_version']?.toString() ?? '';
   String get hardwareVersion => fields['hardware_version']?.toString() ?? '';
   String get softwareVersion => fields['software_version']?.toString() ?? '';
   int get batteryMv => BeaconInfo.readIntField(fields['battery_v']);
+  int get batteryLevel => BeaconInfo.readIntField(fields['battery_level']);
+  int get singleAlarmNum => BeaconInfo.readIntField(fields['single_alarm_num']);
+  int get doubleAlarmNum => BeaconInfo.readIntField(fields['double_alarm_num']);
+  int get longAlarmNum => BeaconInfo.readIntField(fields['long_alarm_num']);
+  int get alarmStatus => BeaconInfo.readIntField(fields['alarm_status']) & 0x0F;
+  int get sensorStatus => BeaconInfo.readIntField(fields['sensor_status']);
+  int get runTime => BeaconInfo.readIntField(fields['run_time']);
+  int get beaconType => BeaconInfo.readIntField(fields['type']);
   int get resultCode => BeaconInfo.readIntField(fields['result_code']);
   String get resultMsg => fields['result_msg']?.toString() ?? '';
+
+  String get alarmStatusText {
+    if (alarmStatus == 0) return 'Not triggered';
+    final modes = <String>[];
+    if ((alarmStatus & 0x01) == 0x01) modes.add('1');
+    if ((alarmStatus & 0x02) == 0x02) modes.add('2');
+    if ((alarmStatus & 0x04) == 0x04) modes.add('3');
+    if ((alarmStatus & 0x08) == 0x08) modes.add('4');
+    return 'Mode ${modes.join('&')} triggered';
+  }
+
+  String get sensorStateText {
+    final acc = (sensorStatus & 0x01) == 1;
+    final th = (sensorStatus >> 1 & 0x01) == 1;
+    final light = (sensorStatus >> 2 & 0x01) == 1;
+    final pir = (sensorStatus >> 3 & 0x01) == 1;
+    final tof = (sensorStatus >> 4 & 0x01) == 1;
+    final parts = <String>[];
+    if (acc) parts.add('ACC');
+    if (th) parts.add('TH');
+    if (light) parts.add('Light');
+    if (pir) parts.add('PIR');
+    if (tof) parts.add('TOF');
+    return parts.isEmpty ? '-' : parts.join('&');
+  }
 
   static int readIntField(Object? value) {
     if (value is int) return value;

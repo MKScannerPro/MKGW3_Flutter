@@ -6,6 +6,7 @@ import '../../theme/device_detail_theme.dart';
 import '../../widgets/device_detail/bottom_picker_dialog.dart';
 import '../../widgets/device_detail/settings_widgets.dart';
 import 'ble_param_utils.dart';
+import 'cert_file_utils.dart';
 import 'nearby_wifi_page.dart';
 import 'provision_common.dart';
 
@@ -29,12 +30,21 @@ class _NetworkSettingsV2PageState extends State<NetworkSettingsV2Page>
 
   int _networkType = 0;
   int _securityType = 0;
+  int _eapType = 0;
+  bool _verifyServer = false;
   bool _wifiDhcp = true;
   bool _ethDhcp = true;
   bool _loading = true;
 
+  String _caPath = '';
+  String _clientCertPath = '';
+  String _clientKeyPath = '';
+
   final _ssidCtrl = TextEditingController();
   final _wifiPwdCtrl = TextEditingController();
+  final _eapUsernameCtrl = TextEditingController();
+  final _eapPwdCtrl = TextEditingController();
+  final _domainIdCtrl = TextEditingController();
   final _wifiIpCtrl = TextEditingController();
   final _wifiMaskCtrl = TextEditingController();
   final _wifiGwCtrl = TextEditingController();
@@ -49,6 +59,8 @@ class _NetworkSettingsV2PageState extends State<NetworkSettingsV2Page>
 
   bool get _showEth => _networkType == 0 || _networkType >= 2;
   bool get _showWifi => _networkType == 1 || _networkType >= 2;
+  bool get _isEnterprise => _securityType != 0;
+  bool get _isTls => _eapType == 2;
 
   @override
   void initState() {
@@ -60,6 +72,9 @@ class _NetworkSettingsV2PageState extends State<NetworkSettingsV2Page>
   void dispose() {
     _ssidCtrl.dispose();
     _wifiPwdCtrl.dispose();
+    _eapUsernameCtrl.dispose();
+    _eapPwdCtrl.dispose();
+    _domainIdCtrl.dispose();
     _wifiIpCtrl.dispose();
     _wifiMaskCtrl.dispose();
     _wifiGwCtrl.dispose();
@@ -86,6 +101,21 @@ class _NetworkSettingsV2PageState extends State<NetworkSettingsV2Page>
         _wifiPwdCtrl.text = readString(
           await readParam(widget.session, Mkgw3ParamsKey.wifiPassword),
         );
+        _eapType = readU8(
+          await readParam(widget.session, Mkgw3ParamsKey.wifiEapType),
+        ).clamp(0, eapTypeOptions.length - 1);
+        _eapUsernameCtrl.text = readString(
+          await readParam(widget.session, Mkgw3ParamsKey.wifiEapUsername),
+        );
+        _eapPwdCtrl.text = readString(
+          await readParam(widget.session, Mkgw3ParamsKey.wifiEapPassword),
+        );
+        _domainIdCtrl.text = readString(
+          await readParam(widget.session, Mkgw3ParamsKey.wifiEapDomainId),
+        );
+        _verifyServer = readU8(
+          await readParam(widget.session, Mkgw3ParamsKey.wifiEapVerifyService),
+        ) == 1;
         _wifiDhcp = readU8(
           await readParam(widget.session, Mkgw3ParamsKey.wifiDhcp),
         ) == 1;
@@ -127,30 +157,122 @@ class _NetworkSettingsV2PageState extends State<NetworkSettingsV2Page>
     }
   }
 
+  Future<void> _pickEapType() async {
+    final picked = await showBottomPicker(
+      context: context,
+      options: eapTypeOptions,
+      selectedIndex: _eapType,
+    );
+    if (picked != null) {
+      setState(() => _eapType = picked);
+    }
+  }
+
+  Future<void> _pickCaFile() async {
+    final path = await pickCertFile();
+    if (path != null && mounted) {
+      setState(() => _caPath = path);
+    }
+  }
+
+  Future<void> _pickClientCertFile() async {
+    final path = await pickCertFile();
+    if (path != null && mounted) {
+      setState(() => _clientCertPath = path);
+    }
+  }
+
+  Future<void> _pickClientKeyFile() async {
+    final path = await pickCertFile();
+    if (path != null && mounted) {
+      setState(() => _clientKeyPath = path);
+    }
+  }
+
   Future<void> _save() async {
+    if (_showWifi && _isEnterprise) {
+      if (!_isTls && _verifyServer && _caPath.isEmpty) {
+        showProvisionSnack(context, 'CA certificate file is required');
+        return;
+      }
+      if (_isTls &&
+          (_caPath.isEmpty ||
+              _clientCertPath.isEmpty ||
+              _clientKeyPath.isEmpty)) {
+        showProvisionSnack(
+          context,
+          'CA, client certificate and key files are required',
+        );
+        return;
+      }
+    }
+
     try {
       await runProvisionTask(context, () async {
         final tasks = <Future<bool>>[];
 
         if (_showWifi) {
-          tasks.addAll([
+          tasks.add(
             writeParam(
               widget.session,
               Mkgw3ParamsKey.wifiSecurityType,
               [_securityType],
             ),
-            writeString(
-              widget.session,
-              Mkgw3ParamsKey.wifiSsid,
-              _ssidCtrl.text.trim(),
-            ),
-            writeString(
-              widget.session,
-              Mkgw3ParamsKey.wifiPassword,
-              _wifiPwdCtrl.text,
-            ),
-            widget.session.setWifiDhcp(_wifiDhcp ? 1 : 0),
-          ]);
+          );
+          if (_securityType == 0) {
+            tasks.addAll([
+              writeString(
+                widget.session,
+                Mkgw3ParamsKey.wifiSsid,
+                _ssidCtrl.text.trim(),
+              ),
+              writeString(
+                widget.session,
+                Mkgw3ParamsKey.wifiPassword,
+                _wifiPwdCtrl.text,
+              ),
+            ]);
+          } else {
+            tasks.add(
+              writeString(
+                widget.session,
+                Mkgw3ParamsKey.wifiSsid,
+                _ssidCtrl.text.trim(),
+              ),
+            );
+            if (!_isTls) {
+              tasks.addAll([
+                widget.session.setWifiEapUsername(_eapUsernameCtrl.text.trim()),
+                widget.session.setWifiEapPassword(_eapPwdCtrl.text),
+                widget.session.setWifiEapVerifyService(_verifyServer ? 1 : 0),
+              ]);
+              if (_verifyServer) {
+                final caBytes = await readCertFileBytes(_caPath);
+                if (caBytes == null) {
+                  throw Mkgw3BleException('Failed to read CA certificate file');
+                }
+                tasks.add(widget.session.setWifiCaBytes(caBytes));
+              }
+            } else {
+              tasks.add(
+                widget.session.setWifiEapDomainId(_domainIdCtrl.text.trim()),
+              );
+              final caBytes = await readCertFileBytes(_caPath);
+              final certBytes = await readCertFileBytes(_clientCertPath);
+              final keyBytes = await readCertFileBytes(_clientKeyPath);
+              if (caBytes == null ||
+                  certBytes == null ||
+                  keyBytes == null) {
+                throw Mkgw3BleException('Failed to read certificate files');
+              }
+              tasks.addAll([
+                widget.session.setWifiCaBytes(caBytes),
+                widget.session.setWifiClientCertBytes(certBytes),
+                widget.session.setWifiClientKeyBytes(keyBytes),
+              ]);
+            }
+          }
+          tasks.add(widget.session.setWifiDhcp(_wifiDhcp ? 1 : 0));
           if (!_wifiDhcp) {
             tasks.add(
               writeParam(
@@ -167,6 +289,7 @@ class _NetworkSettingsV2PageState extends State<NetworkSettingsV2Page>
               ),
             );
           }
+          tasks.add(widget.session.setWifiEapType(_eapType));
         }
 
         if (_showEth) {
@@ -327,6 +450,63 @@ class _NetworkSettingsV2PageState extends State<NetworkSettingsV2Page>
                             label: 'Password',
                             obscureText: true,
                           ),
+                        ],
+                        if (_isEnterprise) ...[
+                          const SettingsDivider(),
+                          SettingsNavRow(
+                            title: 'EAP Type',
+                            trailing: eapTypeOptions[_eapType],
+                            onTap: _pickEapType,
+                          ),
+                          if (!_isTls) ...[
+                            const SettingsDivider(),
+                            SettingsWideTextField(
+                              controller: _eapUsernameCtrl,
+                              label: 'EAP Username',
+                            ),
+                            const SettingsDivider(),
+                            SettingsWideTextField(
+                              controller: _eapPwdCtrl,
+                              label: 'EAP Password',
+                              obscureText: true,
+                            ),
+                            const SettingsDivider(),
+                            SettingsSwitchRow(
+                              label: 'Verify Server',
+                              value: _verifyServer,
+                              onChanged: (v) =>
+                                  setState(() => _verifyServer = v),
+                            ),
+                          ],
+                          if (_isTls) ...[
+                            const SettingsDivider(),
+                            SettingsWideTextField(
+                              controller: _domainIdCtrl,
+                              label: 'Domain ID',
+                            ),
+                          ],
+                          if (_isTls || _verifyServer) ...[
+                            const SettingsDivider(),
+                            CertFileSelectRow(
+                              label: 'CA Certificate',
+                              fileName: fileNameOf(_caPath),
+                              onSelect: _pickCaFile,
+                            ),
+                          ],
+                          if (_isTls) ...[
+                            const SettingsDivider(),
+                            CertFileSelectRow(
+                              label: 'Client Certificate',
+                              fileName: fileNameOf(_clientCertPath),
+                              onSelect: _pickClientCertFile,
+                            ),
+                            const SettingsDivider(),
+                            CertFileSelectRow(
+                              label: 'Client Key',
+                              fileName: fileNameOf(_clientKeyPath),
+                              onSelect: _pickClientKeyFile,
+                            ),
+                          ],
                         ],
                       ],
                     ),

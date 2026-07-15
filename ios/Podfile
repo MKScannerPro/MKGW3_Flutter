@@ -42,6 +42,17 @@ post_install do |installer|
     target.build_configurations.each do |config|
       # 强制将所有依赖库的最低部署版本设为 18.0
       config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '18.0'
+      # Enable permission_handler permission handlers for BLE scan.
+      definitions = config.build_settings['GCC_PREPROCESSOR_DEFINITIONS'] || ['$(inherited)']
+      definitions = [definitions] unless definitions.is_a?(Array)
+      definitions = definitions.dup
+      [
+        'PERMISSION_BLUETOOTH=1',
+        'PERMISSION_LOCATION=1',
+      ].each do |flag|
+        definitions << flag unless definitions.include?(flag)
+      end
+      config.build_settings['GCC_PREPROCESSOR_DEFINITIONS'] = definitions
     end
   end
 end

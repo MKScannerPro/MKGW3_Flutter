@@ -6,10 +6,10 @@ import '../../../../models/gateway_device.dart';
 import '../../../../mqtt/mqtt_message.dart';
 import '../../../../mqtt/mqtt_msg_id.dart';
 import '../../../widgets/device_detail/settings_widgets.dart';
-import 'beacon_connect.dart';
-import 'beacon_types.dart';
+import 'beacon_common.dart';
 import 'beacon_dfu_page.dart';
-import '../../../../mqtt/mqtt_device_api.dart';
+import 'beacon_navigation.dart';
+import 'beacon_types.dart';
 import '../detail_mqtt_common.dart';
 
 class OtherInfoPage extends StatefulWidget {
@@ -27,7 +27,7 @@ class OtherInfoPage extends StatefulWidget {
 }
 
 class _OtherInfoPageState extends State<OtherInfoPage>
-    with MqttDetailPageMixin<OtherInfoPage> {
+    with MqttDetailPageMixin<OtherInfoPage>, BeaconPageMixin {
   @override
   GatewayDevice get device => widget.device;
 
@@ -37,12 +37,14 @@ class _OtherInfoPageState extends State<OtherInfoPage>
   @override
   void initState() {
     super.initState();
+    initBeaconDisconnectListener();
     _rows = _buildRows(widget.otherInfo);
     _notifySub = controller.mqttMessages.listen(_onMessage);
   }
 
   @override
   void dispose() {
+    disposeBeaconDisconnectListener();
     _notifySub?.cancel();
     super.dispose();
   }
@@ -98,16 +100,7 @@ class _OtherInfoPageState extends State<OtherInfoPage>
     }
   }
 
-  Future<void> _disconnect() async {
-    final ok = await saveWithFeedback(
-      () => disconnectBeacon(
-        device: device,
-        api: api,
-        beaconMac: widget.otherInfo.mac,
-      ),
-    );
-    if (ok && mounted) Navigator.of(context).pop();
-  }
+  Future<void> _disconnect() => disconnectBeaconMac(widget.otherInfo.mac);
 
   Future<void> _toggleNotify(_CharRow row) async {
     final newValue = !row.notifyEnabled;
@@ -192,7 +185,11 @@ class _OtherInfoPageState extends State<OtherInfoPage>
   @override
   Widget build(BuildContext context) {
     return DetailScaffold(
-      title: 'Other GATT',
+      title: gatewayDetailTitle(device),
+      onBack: backToGatewayDetail,
+      actions: [
+        beaconDisconnectAction(onTap: _disconnect),
+      ],
       body: ListView(
         padding: const EdgeInsets.all(10),
         children: [
@@ -203,29 +200,17 @@ class _OtherInfoPageState extends State<OtherInfoPage>
                 Text('MAC: ${widget.otherInfo.mac}',
                     style: const TextStyle(fontWeight: FontWeight.w700)),
                 const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: BlueValueButton(
-                        text: 'Disconnect',
-                        onTap: _disconnect,
+                BlueValueButton(
+                  text: 'DFU',
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => BeaconDfuPage(
+                        device: device,
+                        beaconMac: widget.otherInfo.mac,
+                        beaconType: BeaconProductType.other.dfuBeaconType,
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: BlueValueButton(
-                        text: 'DFU',
-                        onTap: () => Navigator.of(context).push(
-                          MaterialPageRoute<void>(
-                            builder: (_) => BeaconDfuPage(
-                              device: device,
-                              beaconMac: widget.otherInfo.mac,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
               ],
             ),

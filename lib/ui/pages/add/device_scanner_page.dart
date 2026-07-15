@@ -5,8 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:mkgw3_flutter/ble/mkgw3.dart';
-import 'package:permission_handler/permission_handler.dart';
 
+import '../../../ble/ble_permissions.dart';
 import '../../../services/app_controller.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/ble_loading_overlay.dart';
@@ -54,26 +54,17 @@ class _DeviceScannerPageState extends State<DeviceScannerPage>
   }
 
   Future<bool> _ensurePermissions() async {
+    final granted = await requestBleScanPermissions();
+    if (!granted) {
+      return false;
+    }
     if (Platform.isAndroid) {
-      final statuses = await [
-        Permission.bluetoothScan,
-        Permission.bluetoothConnect,
-        Permission.locationWhenInUse,
-      ].request();
-      if (statuses.values.any((s) => s.isDenied || s.isPermanentlyDenied)) {
-        return false;
-      }
       final serviceEnabled = await Geolocator.isLocationServiceEnabled();
       if (!serviceEnabled) {
         showProvisionSnack(
           context,
           'Location service is required for BLE scan on Android',
         );
-        return false;
-      }
-    } else if (Platform.isIOS) {
-      final status = await Permission.bluetooth.request();
-      if (status.isDenied || status.isPermanentlyDenied) {
         return false;
       }
     }
@@ -182,23 +173,25 @@ class _DeviceScannerPageState extends State<DeviceScannerPage>
     }
 
     try {
-      await runWithBleLoading(context, () async {
-        final session = await Mkgw3DeviceSession.connect(
+      final session = await runWithBleLoading(context, () async {
+        final connected = await Mkgw3DeviceSession.connect(
           deviceInfo: info,
           password: password,
         );
         await AppController.instance.saveDevicePassword(password);
-        if (!mounted) return;
-        await Navigator.of(context).push(
-          AppTheme.slidePageRoute(
-            DeviceConfigPage(
-              session: session,
-              isFirstConfig: info.isFirstConfig,
-              deviceType: info.deviceType,
-            ),
-          ),
-        );
+        return connected;
       });
+      if (!mounted) return;
+      // Loading must hide before opening config; push only completes on pop.
+      await Navigator.of(context).push(
+        AppTheme.slidePageRoute(
+          DeviceConfigPage(
+            session: session,
+            isFirstConfig: info.isFirstConfig,
+            deviceType: info.deviceType,
+          ),
+        ),
+      );
     } on Mkgw3BleException catch (e) {
       if (mounted) {
         showProvisionSnack(context, e.message);

@@ -57,11 +57,33 @@ int readU8(Mkgw3ParamResult result, {int index = 0}) {
   return result.data[index] & 0xFF;
 }
 
+/// Signed 8-bit (Java `byte`), used for BLE RSSI filter (e.g. 0xD5 → -43).
+int readS8(Mkgw3ParamResult result, {int index = 0}) {
+  if (result.data.isEmpty || index >= result.data.length) {
+    return 0;
+  }
+  return (result.data[index] & 0xFF).toSigned(8);
+}
+
 int readU16(Mkgw3ParamResult result) {
   if (result.data.length < 2) {
     return 0;
   }
   return ((result.data[0] & 0xFF) << 8) | (result.data[1] & 0xFF);
+}
+
+/// Big-endian u32, matches Android [MokoUtils.toInt] for 4-byte params.
+int readU32(Mkgw3ParamResult result) {
+  if (result.data.length >= 4) {
+    return ((result.data[0] & 0xFF) << 24) |
+        ((result.data[1] & 0xFF) << 16) |
+        ((result.data[2] & 0xFF) << 8) |
+        (result.data[3] & 0xFF);
+  }
+  if (result.data.length >= 2) {
+    return readU16(result);
+  }
+  return 0;
 }
 
 String readString(Mkgw3ParamResult result) {
@@ -80,6 +102,21 @@ String bytesToMac(List<int> bytes) {
       .join(':')
       .toUpperCase();
 }
+
+/// Compact MAC hex without separators, matching MQTT `device_info.mac`.
+String bytesToMacHex(List<int> bytes) {
+  if (bytes.isEmpty) {
+    return '';
+  }
+  return bytes
+      .map((b) => (b & 0xFF).toRadixString(16).padLeft(2, '0'))
+      .join()
+      .toLowerCase();
+}
+
+String normalizeMacHex(String mac) =>
+    mac.replaceAll(RegExp(r'[^0-9a-fA-F]'), '').toLowerCase();
+
 
 IpInfo parseIpInfo(Mkgw3ParamResult result) {
   final data = result.data;

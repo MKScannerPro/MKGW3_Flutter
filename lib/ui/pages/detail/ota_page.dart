@@ -1,8 +1,7 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 
 import '../../../models/gateway_device.dart';
+import '../../../mqtt/mqtt_message.dart';
 import '../../../mqtt/mqtt_msg_id.dart';
 import '../../widgets/device_detail/bottom_picker_dialog.dart';
 import '../../widgets/device_detail/settings_widgets.dart';
@@ -25,11 +24,9 @@ class _OtaPageState extends State<OtaPage> with MqttDetailPageMixin<OtaPage> {
   final _urlCtrl = TextEditingController();
   int _otaType = 0;
   String _status = '';
-  StreamSubscription<dynamic>? _notifySub;
 
   @override
   void dispose() {
-    _notifySub?.cancel();
     _urlCtrl.dispose();
     super.dispose();
   }
@@ -41,47 +38,76 @@ class _OtaPageState extends State<OtaPage> with MqttDetailPageMixin<OtaPage> {
       return;
     }
 
-    final status = await api.read(device, MqttMsgId.READ_MSG_ID_DEVICE_STATUS);
-    if (readInt(status?['status']) == 1) {
-      showDetailSnack(context, 'Device is OTA, please wait');
-      return;
-    }
-
     final configId = _otaType == 0
         ? MqttMsgId.CONFIG_MSG_ID_OTA
         : MqttMsgId.CONFIG_MSG_ID_OTA_BLE;
-    final notifyId = _otaType == 0
-        ? MqttMsgId.NOTIFY_MSG_ID_OTA_RESULT
-        : MqttMsgId.NOTIFY_MSG_ID_OTA_BLE_RESULT;
 
     setState(() => _status = 'Starting OTA...');
 
-    _notifySub?.cancel();
-    final waitFuture = api.waitFor(
-      device,
-      notifyId,
-      timeout: const Duration(seconds: 100),
-    );
+    // Keep loading until 3007/3016 or 100s timeout (do not end on 1006/1015 echo).
+    var deviceBusy = false;
+    MqttIncomingMessage? result;
+    try {
+      await runMqttTask(context, () async {
+        final status = await api.read(
+          device,
+          MqttMsgId.READ_MSG_ID_DEVICE_STATUS,
+        );
+        if (status == null) {
+          throw StateError('Set up failed');
+        }
+        if (readInt(status['status']) == 1) {
+          deviceBusy = true;
+          return;
+        }
 
-    final ok = await saveWithFeedback(
-      () => api.config(device, configId, {'url': url}),
-      successMessage: 'OTA command sent',
-      failureMessage: 'OTA command failed',
-    );
-    if (!ok) return;
-
-    final result = await waitFuture;
-    if (!mounted) return;
-    if (result == null) {
-      setState(() => _status = 'OTA timed out');
+        final wait = api.waitForAny(
+          device,
+          {
+            MqttMsgId.NOTIFY_MSG_ID_OTA_RESULT,
+            MqttMsgId.NOTIFY_MSG_ID_OTA_BLE_RESULT,
+          },
+          timeout: const Duration(seconds: 100),
+        );
+        await controller.publishToDevice(
+          device,
+          configId,
+          {'firmware_url': url},
+        );
+        result = await wait;
+      });
+    } on StateError catch (error) {
+      if (!mounted) return;
+      final detail = error.message.trim();
+      showDetailSnack(
+        context,
+        detail.isNotEmpty ? detail : 'Set up failed',
+      );
+      setState(() => _status = detail.isNotEmpty ? detail : 'Set up failed');
+      return;
+    } catch (_) {
+      if (!mounted) return;
+      showDetailSnack(context, 'Set up failed');
+      setState(() => _status = 'Set up failed');
       return;
     }
-    final code = readInt(result.data['result_code']);
-    setState(
-      () => _status = code == 0
-          ? 'OTA succeed'
-          : 'OTA failed: ${result.data['result_msg'] ?? code}',
-    );
+
+    if (!mounted) return;
+    if (deviceBusy) {
+      showDetailSnack(context, 'Device is OTA, please wait');
+      setState(() => _status = 'Device is OTA, please wait');
+      return;
+    }
+    if (result == null) {
+      showDetailSnack(context, 'Update timeout');
+      setState(() => _status = 'Update timeout');
+      return;
+    }
+
+    final code = readInt(result!.data['result_code']);
+    final message = code == 1 ? 'Update success!' : 'Update failed!';
+    showDetailSnack(context, message);
+    setState(() => _status = message);
   }
 
   Future<void> _pickType() async {
@@ -118,8 +144,7 @@ class _OtaPageState extends State<OtaPage> with MqttDetailPageMixin<OtaPage> {
           SettingsCard(
             child: BlueValueButton(text: 'Start OTA', onTap: _startOta),
           ),
-          if (_status.isNotEmpty)
-            SettingsCard(child: Text(_status)),
+          if (_status.isNotEmpty) SettingsCard(child: Text(_status)),
         ],
       ),
     );
