@@ -10,7 +10,7 @@ This project is a Flutter rewrite aligned with the native Android app [MKGW3_And
 ## Features
 
 - **APP MQTT connection** — broker host/port, client ID, credentials, QoS, topics, TLS/certificate modes
-- **BLE provisioning** — scan `MKGW3-*` devices, set MQTT/network/NTP/scanner params, exit config mode
+- **BLE provisioning** — scan Service Data `0xAA0F` (`0x00` V1 / `0x01` V2), set MQTT/Wi‑Fi/NTP/scanner params, exit config mode
 - **Remote gateway management** — scan control, live beacon list, filters, upload options, system settings, OTA
 - **Beacon downlink** — connect to Nearby Beacons via the gateway and configure by product type:
   - Other (raw GATT)
